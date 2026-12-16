@@ -1,12 +1,25 @@
 // M:OA 할 일 — 회사 PC(Windows)에 띄워 두는 작은 창.
 // 화면은 m-oa.vercel.app 의 할 일을 그대로 띄운다(화면 수정은 앱 업데이트 없이 바로 반영).
 // 이 껍데기가 하는 일: 창 · 항상 위 · 트레이 · 단축키 · 기본 브라우저 로그인 넘겨받기 · 업데이트(창 아래 막대에서 한 번 누르면 설치).
-const { app, BrowserWindow, Tray, Menu, ipcMain, shell, globalShortcut, nativeImage, screen } = require("electron");
+const { app, BrowserWindow, Tray, Menu, ipcMain, shell, globalShortcut, nativeImage, screen, dialog } = require("electron");
 const { autoUpdater } = require("electron-updater");
 const http = require("http");
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
+
+// 저장 폴더 — 이름에 ':' 가 있으면 Windows 에서 폴더를 못 만들어 앱이 뜨지 않는다(1.0.1 문제). 고정된 영문 폴더를 쓴다
+app.setName("MOA 할 일");
+app.setPath("userData", path.join(app.getPath("appData"), "moa-todo-desktop"));
+
+// 시작하다 막히면 조용히 꺼지지 않게 기록하고 알린다
+function logError(e) {
+  try { fs.mkdirSync(app.getPath("userData"), { recursive: true }); fs.appendFileSync(path.join(app.getPath("userData"), "error.log"), `[${new Date().toISOString()}] ${(e && e.stack) || e}\n`); } catch {}
+}
+process.on("uncaughtException", e => {
+  logError(e);
+  try { dialog.showErrorBox("MOA 할 일", `문제가 생겼어요.\n${(e && e.message) || e}`); } catch {}
+});
 
 const ORIGIN = "https://m-oa.vercel.app";
 const HOME = `${ORIGIN}/?app=todo`;
@@ -47,6 +60,14 @@ function createWindow() {
   });
   win.setMenuBarVisibility(false);
   win.loadURL(HOME);
+  win.once("ready-to-show", () => win.show());
+  // 인터넷이 끊겼거나 막혔을 때 빈 창 대신 안내와 다시 시도
+  win.webContents.on("did-fail-load", (_e, code, desc, url, isMain) => {
+    if (!isMain || code === -3) return; // -3 = 다른 주소로 넘어가며 취소됨
+    logError(`load ${url} ${code} ${desc}`);
+    const html = `<!doctype html><meta charset="utf-8"><body style="font-family:system-ui,sans-serif;display:grid;place-items:center;height:90vh;color:#111"><div style="text-align:center"><h3 style="font-weight:500">M:OA 에 연결하지 못했어요</h3><p style="color:#666;font-size:13px">${String(desc).replace(/[<>&]/g, "")} (${code})</p><p><a href="${HOME}" style="color:#312dfb">다시 시도</a></p></div>`;
+    win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+  });
 
   // M:OA 밖 주소는 기본 브라우저로
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: "deny" }; });
@@ -187,10 +208,10 @@ if (!app.requestSingleInstanceLock()) {
   app.setAppUserModelId("com.imjoouk.moatodo");
   app.whenReady().then(() => {
     createWindow();
-    createTray();
-    globalShortcut.register(SHORTCUT, toggleWindow);
-    setupUpdater();
-  });
+    try { createTray(); } catch (e) { logError(e); }
+    try { globalShortcut.register(SHORTCUT, toggleWindow); } catch (e) { logError(e); }
+    try { setupUpdater(); } catch (e) { logError(e); }
+  }).catch(e => { logError(e); dialog.showErrorBox("MOA 할 일", String((e && e.message) || e)); });
   app.on("before-quit", () => { quitting = true; });
   app.on("will-quit", () => globalShortcut.unregisterAll());
   app.on("window-all-closed", () => {}); // 트레이에 남는다

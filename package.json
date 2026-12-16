@@ -1,7 +1,7 @@
 {
   "name": "moa-todo-desktop",
-  "productName": "M:OA 할 일",
-  "version": "1.0.1",
+  "productName": "MOA 할 일",
+  "version": "1.0.2",
   "description": "M:OA 할 일 — 회사 PC 에 띄워 두는 작은 창",
   "main": "main.js",
   "private": true,
@@ -20,12 +20,41 @@
   },
   "build": {
     "appId": "com.imjoouk.moatodo",
-    "productName": "M:OA 할 일",
+    "productName": "MOA 할 일",
     "artifactName": "moa-todo-setup-${version}.${ext}",
-    "files": ["main.js", "preload.js", "build/icon.png", "build/tray.png"],
-    "directories": { "output": "dist" },
-    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "icon": "build/icon.png" },
-    "nsis": { "oneClick": true, "perMachine": false, "shortcutName": "M:OA 할 일", "createDesktopShortcut": true },
-    "publish": [{ "provider": "github", "owner": "imjoouk", "repo": "moa-todo-desktop", "releaseType": "release" }]
+    "files": [
+      "main.js",
+      "preload.js",
+      "build/icon.png",
+      "build/tray.png"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "shortcutName": "MOA 할 일",
+      "createDesktopShortcut": true
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "imjoouk",
+        "repo": "moa-todo-desktop",
+        "releaseType": "release"
+      }
+    ]
   }
 }
