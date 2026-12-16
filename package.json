@@ -1,7 +1,7 @@
 {
   "name": "moa-todo-desktop",
   "productName": "MOA 할 일",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "M:OA 할 일 — 회사 PC 에 띄워 두는 작은 창",
   "main": "main.js",
   "private": true,

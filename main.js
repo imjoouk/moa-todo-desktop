@@ -1,7 +1,7 @@
 // M:OA 할 일 — 회사 PC(Windows)에 띄워 두는 작은 창.
 // 화면은 m-oa.vercel.app 의 할 일을 그대로 띄운다(화면 수정은 앱 업데이트 없이 바로 반영).
 // 이 껍데기가 하는 일: 창 · 항상 위 · 트레이 · 단축키 · 기본 브라우저 로그인 넘겨받기 · 업데이트(창 아래 막대에서 한 번 누르면 설치).
-const { app, BrowserWindow, Tray, Menu, ipcMain, shell, globalShortcut, nativeImage, screen, dialog } = require("electron");
+const { app, BrowserWindow, Tray, Menu, ipcMain, shell, globalShortcut, nativeImage, screen, dialog, net } = require("electron");
 const { autoUpdater } = require("electron-updater");
 const http = require("http");
 const crypto = require("crypto");
@@ -133,17 +133,20 @@ async function login() {
     if (u.pathname !== "/callback") { res.writeHead(404); res.end(); return; }
     const code = u.searchParams.get("code");
     if (u.searchParams.get("state") !== state || !code) {
+      const why = u.searchParams.get("error") ? `취소됨(${u.searchParams.get("error")})` : "요청이 맞지 않아요(state)";
+      logError(`login callback: ${why}`);
       res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(page("연결하지 못했어요", "앱에서 다시 로그인해 주세요."));
+      res.end(page("연결하지 못했어요", `앱에서 다시 로그인해 주세요.<br><small>${why.replace(/[<>&]/g, "")}</small>`));
       return;
     }
     try {
-      const r = await fetch(`${ORIGIN}/api/desk/token`, {
+      // Chromium 네트워크(net.fetch)로 보낸다 — 회사 프록시 · 보안 인증서를 브라우저처럼 따른다(Node fetch 는 막힐 수 있음)
+      const r = await net.fetch(`${ORIGIN}/api/desk/token`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ code, code_verifier: verifier, redirect_uri: redirect }),
       });
-      const s = await r.json();
-      if (!r.ok || !s.access_token) throw new Error(s.error || String(r.status));
+      const s = await r.json().catch(() => ({}));
+      if (!r.ok || !s.access_token) throw new Error(`서버 응답 ${r.status} ${s.error || ""}`.trim());
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       res.end(page("연결됐어요", "이 창은 닫아도 돼요. M:OA 할 일 앱으로 돌아가세요."));
       // 세션을 M:OA 화면 저장소에 넣고 다시 읽기
@@ -152,8 +155,10 @@ async function login() {
       await win.loadURL(HOME);
       showWindow();
     } catch (e) {
+      logError(e);
+      const why = String((e && e.message) || e).replace(/[<>&]/g, "").slice(0, 160);
       res.writeHead(500, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(page("연결하지 못했어요", "앱에서 다시 로그인해 주세요."));
+      res.end(page("연결하지 못했어요", `앱에서 다시 로그인해 주세요.<br><small>${why}</small>`));
     } finally {
       clearTimeout(timer);
       setTimeout(() => { try { server.close(); } catch {} }, 500);
