@@ -1,0 +1,31 @@
+{
+  "name": "moa-todo-desktop",
+  "productName": "M:OA 할 일",
+  "version": "1.0.0",
+  "description": "M:OA 할 일 — 회사 PC 에 띄워 두는 작은 창",
+  "main": "main.js",
+  "private": true,
+  "author": "imjoouk",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --publish never",
+    "release": "electron-builder --win --publish always"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.imjoouk.moatodo",
+    "productName": "M:OA 할 일",
+    "artifactName": "moa-todo-setup-${version}.${ext}",
+    "files": ["main.js", "preload.js", "build/icon.png", "build/tray.png"],
+    "directories": { "output": "dist" },
+    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "icon": "build/icon.png" },
+    "nsis": { "oneClick": true, "perMachine": false, "shortcutName": "M:OA 할 일", "createDesktopShortcut": true },
+    "publish": [{ "provider": "github", "owner": "imjoouk", "repo": "moa-todo-desktop", "releaseType": "release" }]
+  }
+}

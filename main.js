@@ -1,0 +1,197 @@
+// M:OA 할 일 — 회사 PC(Windows)에 띄워 두는 작은 창.
+// 화면은 m-oa.vercel.app 의 할 일을 그대로 띄운다(화면 수정은 앱 업데이트 없이 바로 반영).
+// 이 껍데기가 하는 일: 창 · 항상 위 · 트레이 · 단축키 · 기본 브라우저 로그인 넘겨받기 · 업데이트(창 아래 막대에서 한 번 누르면 설치).
+const { app, BrowserWindow, Tray, Menu, ipcMain, shell, globalShortcut, nativeImage, screen } = require("electron");
+const { autoUpdater } = require("electron-updater");
+const http = require("http");
+const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
+
+const ORIGIN = "https://m-oa.vercel.app";
+const HOME = `${ORIGIN}/?app=todo`;
+const CLIENT_ID = "moa-desktop";
+const SHORTCUT = "Control+Alt+T";
+const AUTH_KEY = "pobi-auth"; // M:OA 화면의 Supabase 세션 저장 이름(lib/supabase.js)
+
+let win = null, tray = null, quitting = false;
+let update = { state: "idle" };
+
+/* ── 설정(창 위치 · 항상 위) ── */
+const SETTINGS = () => path.join(app.getPath("userData"), "settings.json");
+function readSettings() { try { return JSON.parse(fs.readFileSync(SETTINGS(), "utf8")); } catch { return {}; } }
+function saveSettings(patch) { try { fs.writeFileSync(SETTINGS(), JSON.stringify({ ...readSettings(), ...patch })); } catch {} }
+
+function deskState() { return { onTop: !!(win && win.isAlwaysOnTop()), update }; }
+function sendState() { if (win && !win.isDestroyed()) win.webContents.send("desk:state", deskState()); }
+
+/* ── 창 ── */
+function boundsOk(b) {
+  if (!b || typeof b.x !== "number") return false;
+  return screen.getAllDisplays().some(d => {
+    const a = d.workArea;
+    return b.x < a.x + a.width - 40 && b.x + b.width > a.x + 40 && b.y >= a.y - 10 && b.y < a.y + a.height - 40;
+  });
+}
+function createWindow() {
+  const s = readSettings();
+  const b = boundsOk(s.bounds) ? s.bounds : { width: 400, height: 720 };
+  win = new BrowserWindow({
+    ...b, minWidth: 320, minHeight: 420,
+    title: "M:OA 할 일",
+    icon: path.join(__dirname, "build", "icon.png"),
+    alwaysOnTop: !!s.onTop,
+    autoHideMenuBar: true,
+    backgroundColor: "#ffffff",
+    webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false },
+  });
+  win.setMenuBarVisibility(false);
+  win.loadURL(HOME);
+
+  // M:OA 밖 주소는 기본 브라우저로
+  win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: "deny" }; });
+  win.webContents.on("will-navigate", (e, url) => {
+    if (!url.startsWith(ORIGIN)) { e.preventDefault(); shell.openExternal(url); }
+  });
+  const keep = () => { if (win && !win.isMinimized() && !win.isMaximized()) saveSettings({ bounds: win.getBounds() }); };
+  win.on("resize", keep);
+  win.on("move", keep);
+  // 닫기 = 트레이로 숨기기(끄려면 트레이 메뉴의 '끝내기')
+  win.on("close", e => { if (!quitting) { e.preventDefault(); win.hide(); } });
+}
+function showWindow() { if (!win) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
+function toggleWindow() { if (!win) return; if (win.isVisible() && win.isFocused()) win.hide(); else showWindow(); }
+function setOnTop(on) {
+  if (!win) return;
+  win.setAlwaysOnTop(!!on, "floating");
+  saveSettings({ onTop: !!on });
+  refreshTray();
+  sendState();
+}
+
+/* ── 트레이 ── */
+function refreshTray() {
+  if (!tray) return;
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: "열기", click: showWindow },
+    { label: "항상 위", type: "checkbox", checked: !!(win && win.isAlwaysOnTop()), click: m => setOnTop(m.checked) },
+    { type: "separator" },
+    { label: `판 ${app.getVersion()}`, enabled: false },
+    { label: "새 판 확인", click: () => checkUpdate() },
+    { type: "separator" },
+    { label: "끝내기", click: () => { quitting = true; app.quit(); } },
+  ]));
+}
+function createTray() {
+  const img = nativeImage.createFromPath(path.join(__dirname, "build", "tray.png")).resize({ width: 16, height: 16 });
+  tray = new Tray(img);
+  tray.setToolTip(`M:OA 할 일 (${SHORTCUT.replace("Control", "Ctrl")})`);
+  tray.on("click", toggleWindow);
+  refreshTray();
+}
+
+/* ── 로그인: 기본 브라우저에서 확인 → 내 컴퓨터 주소로 일회용 코드 → 세션을 받아 창에 넣기 ── */
+const b64u = buf => Buffer.from(buf).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+let loginServer = null;
+function page(title, body) {
+  return `<!doctype html><meta charset="utf-8"><title>${title}</title><body style="font-family:system-ui,sans-serif;display:grid;place-items:center;height:90vh;color:#111"><div style="text-align:center"><h2 style="font-weight:500">${title}</h2><p style="color:#666">${body}</p></div>`;
+}
+async function login() {
+  if (loginServer) { try { loginServer.close(); } catch {} loginServer = null; }
+  const verifier = b64u(crypto.randomBytes(32));
+  const challenge = b64u(crypto.createHash("sha256").update(verifier).digest());
+  const state = b64u(crypto.randomBytes(16));
+  const server = http.createServer();
+  loginServer = server;
+  await new Promise(r => server.listen(0, "127.0.0.1", r));
+  const redirect = `http://127.0.0.1:${server.address().port}/callback`;
+  const timer = setTimeout(() => { try { server.close(); } catch {} }, 10 * 60 * 1000);
+
+  server.on("request", async (req, res) => {
+    const u = new URL(req.url, redirect);
+    if (u.pathname !== "/callback") { res.writeHead(404); res.end(); return; }
+    const code = u.searchParams.get("code");
+    if (u.searchParams.get("state") !== state || !code) {
+      res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(page("연결하지 못했어요", "앱에서 다시 로그인해 주세요."));
+      return;
+    }
+    try {
+      const r = await fetch(`${ORIGIN}/api/desk/token`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code, code_verifier: verifier, redirect_uri: redirect }),
+      });
+      const s = await r.json();
+      if (!r.ok || !s.access_token) throw new Error(s.error || String(r.status));
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(page("연결됐어요", "이 창은 닫아도 돼요. M:OA 할 일 앱으로 돌아가세요."));
+      // 세션을 M:OA 화면 저장소에 넣고 다시 읽기
+      await win.loadURL(`${ORIGIN}/api/version`);
+      await win.webContents.executeJavaScript(`localStorage.setItem(${JSON.stringify(AUTH_KEY)}, ${JSON.stringify(JSON.stringify(s))}); true`);
+      await win.loadURL(HOME);
+      showWindow();
+    } catch (e) {
+      res.writeHead(500, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(page("연결하지 못했어요", "앱에서 다시 로그인해 주세요."));
+    } finally {
+      clearTimeout(timer);
+      setTimeout(() => { try { server.close(); } catch {} }, 500);
+      if (loginServer === server) loginServer = null;
+    }
+  });
+
+  const q = new URLSearchParams({
+    response_type: "code", client_id: CLIENT_ID, redirect_uri: redirect, state,
+    code_challenge: challenge, code_challenge_method: "S256", scope: "todo",
+  });
+  shell.openExternal(`${ORIGIN}/api/mcp/authorize?${q}`);
+}
+
+/* ── 업데이트: 새 판은 알아서 받아 두고, 창 아래 막대의 '지금 업데이트'를 누르면 설치하고 다시 켠다 ── */
+function setUpdate(u) { update = u; sendState(); }
+function checkUpdate() {
+  if (!app.isPackaged) { setUpdate({ state: "none" }); return; }
+  autoUpdater.checkForUpdates().catch(() => setUpdate({ state: "error" }));
+}
+function setupUpdater() {
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on("checking-for-update", () => setUpdate({ state: "checking" }));
+  autoUpdater.on("update-not-available", () => setUpdate({ state: "none" }));
+  autoUpdater.on("update-available", i => setUpdate({ state: "available", version: i.version }));
+  autoUpdater.on("download-progress", p => setUpdate({ state: "downloading", version: update.version, percent: p.percent }));
+  autoUpdater.on("update-downloaded", i => setUpdate({ state: "ready", version: i.version }));
+  autoUpdater.on("error", () => setUpdate({ state: "error" }));
+  checkUpdate();
+  setInterval(checkUpdate, 60 * 60 * 1000);
+}
+
+/* ── IPC (preload 의 window.moaDesk) ── */
+ipcMain.on("desk:version", e => { e.returnValue = app.getVersion(); });
+ipcMain.handle("desk:state", () => deskState());
+ipcMain.handle("desk:on-top", (_e, on) => { setOnTop(on); return deskState(); });
+ipcMain.handle("desk:check", () => { checkUpdate(); return deskState(); });
+ipcMain.handle("desk:install", () => {
+  if (update.state !== "ready") return false;
+  quitting = true;
+  setImmediate(() => autoUpdater.quitAndInstall(true, true));
+  return true;
+});
+ipcMain.handle("desk:login", () => { login(); return true; });
+
+/* ── 시작 ── */
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on("second-instance", showWindow);
+  app.setAppUserModelId("com.imjoouk.moatodo");
+  app.whenReady().then(() => {
+    createWindow();
+    createTray();
+    globalShortcut.register(SHORTCUT, toggleWindow);
+    setupUpdater();
+  });
+  app.on("before-quit", () => { quitting = true; });
+  app.on("will-quit", () => globalShortcut.unregisterAll());
+  app.on("window-all-closed", () => {}); // 트레이에 남는다
+}

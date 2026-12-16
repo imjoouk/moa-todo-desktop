@@ -1,0 +1,33 @@
+# 판 올리기 — package.json 의 version 이 아직 Releases 에 없으면 Windows 설치 파일을 만들어 올린다.
+# 앱은 이 Releases 를 보고 새 판을 받아 두었다가, 창 아래 '지금 업데이트' 를 누르면 설치한다.
+name: release
+on:
+  push:
+    branches: [main, "claude/**"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  win:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: 이미 올린 판인지
+        id: ver
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V=$(node -p "require('./package.json').version")
+          echo "v=$V" >> "$GITHUB_OUTPUT"
+          if gh release view "v$V" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "skip=1" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.ver.outputs.skip != '1'
+        run: npm ci
+      - if: steps.ver.outputs.skip != '1'
+        run: npx electron-builder --win --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
