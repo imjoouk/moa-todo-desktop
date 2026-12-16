@@ -11,8 +11,8 @@ jobs:
   win:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -28,6 +28,12 @@ jobs:
       - if: steps.ver.outputs.skip != '1'
         run: npm ci
       - if: steps.ver.outputs.skip != '1'
-        run: npx electron-builder --win --publish always
+        run: npx electron-builder --win --publish never
+      # 설치 파일 · 차이 파일 · latest.yml 을 이 커밋에 붙인 새 판(v버전)으로 올린다 — 앱의 업데이터가 latest.yml 을 본다
+      - if: steps.ver.outputs.skip != '1'
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V=${{ steps.ver.outputs.v }}
+          gh release create "v$V" dist/*.exe dist/*.exe.blockmap dist/latest.yml --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$V" --notes "M:OA 할 일 $V"
