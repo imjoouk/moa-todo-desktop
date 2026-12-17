@@ -56,19 +56,21 @@ function createWindow() {
     alwaysOnTop: !!s.onTop,
     autoHideMenuBar: true,
     backgroundColor: "#ffffff",
-    // 퀵메모처럼 얇은 제목 줄 — Windows 창 버튼만 남기고 나머지는 화면(M:OA)이 그린다
-    titleBarStyle: "hidden",
-    titleBarOverlay: { color: "#ffffff", symbolColor: "#777777", height: 32 },
+    // 퀵메모처럼 — Windows 테두리 · 창 버튼 없이, 제목 줄과 '—' 'X' 는 화면(M:OA)이 그린다
+    frame: false,
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
   win.setMenuBarVisibility(false);
   win.loadURL(HOME);
   win.once("ready-to-show", () => win.show());
-  // 어느 화면이든(로그인 · 오류 화면 포함) 맨 위 32px 를 끌어서 창을 옮길 수 있게
+  // 할 일 화면 밖(로그인 · 오류 화면)에도 끌 수 있는 맨 위 줄과 '—' 'X' 를 붙인다. 할 일 화면은 자기 제목 줄을 그리고 이것을 지운다
   win.webContents.on("dom-ready", () => {
-    win.webContents.executeJavaScript(`(() => { if (document.getElementById("dk-drag")) return;
+    win.webContents.executeJavaScript(`(() => { if (document.getElementById("dk-drag") || document.querySelector(".dk-title")) return;
       const d = document.createElement("div"); d.id = "dk-drag";
-      d.style.cssText = "position:fixed;left:0;top:0;height:32px;width:calc(100% - 140px);-webkit-app-region:drag;z-index:59";
+      d.style.cssText = "position:fixed;left:0;right:0;top:0;height:32px;-webkit-app-region:drag;z-index:59;display:flex;justify-content:flex-end;align-items:center;padding-right:4px";
+      const b = (t, f) => { const x = document.createElement("button"); x.textContent = t; x.onclick = f;
+        x.style.cssText = "-webkit-app-region:no-drag;width:32px;height:26px;border:0;background:transparent;color:#888;font:14px system-ui;cursor:pointer"; d.appendChild(x); };
+      if (window.moaDesk) { b("\u2014", () => window.moaDesk.minimize()); b("\u2715", () => window.moaDesk.close()); }
       document.documentElement.appendChild(d); })()`).catch(() => {});
   });
   // 인터넷이 끊겼거나 막혔을 때 빈 창 대신 안내와 다시 시도
@@ -215,13 +217,15 @@ ipcMain.handle("desk:install", () => {
   return true;
 });
 ipcMain.handle("desk:login", () => { login(); return true; });
-// 창 버튼 바탕 · 기호 색을 화면 테마에 맞춤
+// 창 바탕을 화면 테마에 맞춤(창을 늘릴 때 비치는 색)
 ipcMain.handle("desk:theme", (_e, c) => {
   const ok = v => typeof v === "string" && /^#[0-9a-f]{3,8}$|^rgb/i.test(v.trim());
   if (!win || !c || !ok(c.bg)) return false;
-  try { win.setTitleBarOverlay({ color: c.bg.trim(), symbolColor: ok(c.fg) ? c.fg.trim() : "#777777", height: 32 }); win.setBackgroundColor(c.bg.trim()); } catch {}
+  try { win.setBackgroundColor(c.bg.trim()); } catch {}
   return true;
 });
+ipcMain.handle("desk:minimize", () => { if (win) win.minimize(); return true; });
+ipcMain.handle("desk:close", () => { if (win) win.hide(); return true; }); // 닫기 = 트레이로 숨기기
 
 /* ── 시작 ── */
 if (!app.requestSingleInstanceLock()) {

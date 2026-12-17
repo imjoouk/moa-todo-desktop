@@ -6,6 +6,9 @@ if (location.origin === ORIGIN) {
   contextBridge.exposeInMainWorld("moaDesk", {
     version: ipcRenderer.sendSync("desk:version"),
     overlay: true,
+    frameless: true,
+    minimize: () => ipcRenderer.invoke("desk:minimize"),
+    close: () => ipcRenderer.invoke("desk:close"),
     setTheme: c => ipcRenderer.invoke("desk:theme", c),
     getState: () => ipcRenderer.invoke("desk:state"),
     onState: cb => {
