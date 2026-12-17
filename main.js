@@ -210,7 +210,8 @@ ipcMain.handle("desk:check", () => { checkUpdate(); return deskState(); });
 ipcMain.handle("desk:install", () => {
   if (update.state !== "ready") return false;
   quitting = true;
-  setImmediate(() => autoUpdater.quitAndInstall(true, true));
+  // 설치 진행 창을 보여 주고(조용히 깔면 꺼진 것처럼 보임), 끝나면 다시 켠다
+  setImmediate(() => autoUpdater.quitAndInstall(false, true));
   return true;
 });
 ipcMain.handle("desk:login", () => { login(); return true; });
