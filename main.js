@@ -56,11 +56,21 @@ function createWindow() {
     alwaysOnTop: !!s.onTop,
     autoHideMenuBar: true,
     backgroundColor: "#ffffff",
+    // 퀵메모처럼 얇은 제목 줄 — Windows 창 버튼만 남기고 나머지는 화면(M:OA)이 그린다
+    titleBarStyle: "hidden",
+    titleBarOverlay: { color: "#ffffff", symbolColor: "#777777", height: 32 },
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
   win.setMenuBarVisibility(false);
   win.loadURL(HOME);
   win.once("ready-to-show", () => win.show());
+  // 어느 화면이든(로그인 · 오류 화면 포함) 맨 위 32px 를 끌어서 창을 옮길 수 있게
+  win.webContents.on("dom-ready", () => {
+    win.webContents.executeJavaScript(`(() => { if (document.getElementById("dk-drag")) return;
+      const d = document.createElement("div"); d.id = "dk-drag";
+      d.style.cssText = "position:fixed;left:0;top:0;height:32px;width:calc(100% - 140px);-webkit-app-region:drag;z-index:59";
+      document.documentElement.appendChild(d); })()`).catch(() => {});
+  });
   // 인터넷이 끊겼거나 막혔을 때 빈 창 대신 안내와 다시 시도
   win.webContents.on("did-fail-load", (_e, code, desc, url, isMain) => {
     if (!isMain || code === -3) return; // -3 = 다른 주소로 넘어가며 취소됨
@@ -204,6 +214,13 @@ ipcMain.handle("desk:install", () => {
   return true;
 });
 ipcMain.handle("desk:login", () => { login(); return true; });
+// 창 버튼 바탕 · 기호 색을 화면 테마에 맞춤
+ipcMain.handle("desk:theme", (_e, c) => {
+  const ok = v => typeof v === "string" && /^#[0-9a-f]{3,8}$|^rgb/i.test(v.trim());
+  if (!win || !c || !ok(c.bg)) return false;
+  try { win.setTitleBarOverlay({ color: c.bg.trim(), symbolColor: ok(c.fg) ? c.fg.trim() : "#777777", height: 32 }); win.setBackgroundColor(c.bg.trim()); } catch {}
+  return true;
+});
 
 /* ── 시작 ── */
 if (!app.requestSingleInstanceLock()) {

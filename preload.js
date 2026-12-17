@@ -5,6 +5,8 @@ const ORIGIN = "https://m-oa.vercel.app";
 if (location.origin === ORIGIN) {
   contextBridge.exposeInMainWorld("moaDesk", {
     version: ipcRenderer.sendSync("desk:version"),
+    overlay: true,
+    setTheme: c => ipcRenderer.invoke("desk:theme", c),
     getState: () => ipcRenderer.invoke("desk:state"),
     onState: cb => {
       const fn = (_e, st) => cb(st);
