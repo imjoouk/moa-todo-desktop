@@ -102,12 +102,34 @@ function setOnTop(on) {
   sendState();
 }
 
+/* ── 컴퓨터 켜면 실행(Windows 시작 프로그램) ── */
+// 설치판에서만 등록한다(개발 실행 때 electron.exe 가 등록되지 않게). 처음 한 번만 켜 두고, 뒤로는 트레이 체크로 바꾼다
+// 작업 관리자 · Windows 설정에서 끈 것은 존중한다 — 매번 다시 켜지 않는다
+function autoStartOn() {
+  if (!app.isPackaged) return false;
+  try {
+    const s = app.getLoginItemSettings();
+    return !!s.openAtLogin && !(s.launchItems || []).some(i => i.enabled === false);
+  } catch { return false; }
+}
+function setAutoStart(on) {
+  if (!app.isPackaged) return;
+  try { app.setLoginItemSettings({ openAtLogin: !!on, enabled: !!on }); } catch (e) { logError(e); }
+  saveSettings({ autoStart: !!on });
+  refreshTray();
+}
+function setupAutoStart() {
+  if (!app.isPackaged) return;
+  if (readSettings().autoStart === undefined) setAutoStart(true);
+}
+
 /* ── 트레이 ── */
 function refreshTray() {
   if (!tray) return;
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "열기", click: showWindow },
     { label: "항상 위", type: "checkbox", checked: !!(win && win.isAlwaysOnTop()), click: m => setOnTop(m.checked) },
+    { label: "컴퓨터 켜면 실행", type: "checkbox", checked: autoStartOn(), enabled: app.isPackaged, click: m => setAutoStart(m.checked) },
     { type: "separator" },
     { label: `판 ${app.getVersion()}`, enabled: false },
     { label: "새 판 확인", click: () => checkUpdate() },
@@ -235,6 +257,7 @@ if (!app.requestSingleInstanceLock()) {
   app.setAppUserModelId("com.imjoouk.moatodo");
   app.whenReady().then(() => {
     createWindow();
+    try { setupAutoStart(); } catch (e) { logError(e); }
     try { createTray(); } catch (e) { logError(e); }
     try { globalShortcut.register(SHORTCUT, toggleWindow); } catch (e) { logError(e); }
     try { setupUpdater(); } catch (e) { logError(e); }
